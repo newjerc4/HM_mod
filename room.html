@@ -239,7 +239,7 @@
             Accomplice: "เลือกผู้เล่น 1 คน เพื่อสืบว่าคืนนี้เขาพักอยู่ที่ชั้นไหน (ห้ามเลือกตัวเอง)",
             Keymaster: "เลือก 1 ห้องบนแผนผังเพื่อล็อกประตู ป้องกันฆาตกรบุกคืนนี้",
             Housekeeper: "เลือก 1 ชั้น เพื่อตรวจสอบว่ามีผู้เล่นพักอยู่ในชั้นนั้นกี่คน (รู้ผลทันที)",
-            Glazier: "เลือก 1 คอลัมน์ (01, 02, 03) เพื่อนับจำนวนคนที่ยังมีชีวิตในแนวตั้งทั้งหมดที่เปิดใช้งาน (รู้ผลทันที)",
+            Glazier: "เลือก 1 คอลัมน์ (01, 02, 03) เพื่อนับจำนวนคนที่ยังมีชีวิตในแนวตั้งทั้งหมด(รู้ผลทันที)",
             Detective: "เลือกผู้เล่น 1 คน เพื่อสืบว่าคืนนี้เขาพักอยู่ที่ชั้นไหน (ห้ามเลือกตัวเอง)",
             Witness: "เลือก 1 ชั้นอ้างอิงเพื่อเฝ้าดู ระบบจะคำนวณผลเมื่อสรุปคืนว่าฆาตกรมาลงมือถูกชั้นไหม และชั้นที่ฆาตกรพักอยู่ สูง ต่ำ หรือเท่ากับชั้นที่เฝ้า",
             Drunk: "ทำตัวให้คนสงสัยและโหวตคุณออกตอนกลางวัน เพื่อชนะคนเดียว! (สุ่มย้ายห้องได้ 1 ครั้งต่อเกม)",
@@ -595,7 +595,7 @@
                         const roomFloor = parseInt(p.currentRoom[0], 10);
                         return roomFloor >= 1 && roomFloor <= maxActiveFloor;
                     }).length;
-                    resultMessage = `🪟 ผลสแกนคอลัมน์ ${targetCol}: พบผู้เข้าพักรวม ${count} คนในแนวตั้งนี้ทุกชั้นที่เปิดใช้งาน`;
+                    resultMessage = `🪟 ผลสแกนคอลัมน์ ${targetCol}: พบผู้เข้าพักรวม ${count} คน`;
                 }
                 else if ((me.role === "Detective" || me.role === "Accomplice") && payload.type === "PLAYER") {
                     if (payload.target === playerId) {
@@ -613,7 +613,7 @@
                     if (targetPlayer && targetPlayer.currentRoom) {
                         const floor = targetPlayer.currentRoom[0];
                         const roleTitle = me.role === "Detective" ? "🔍 นักสืบ" : "🤝 ผู้ช่วย";
-                        resultMessage = `${roleTitle}สืบทราบว่า: คุณ ${targetPlayer.name} พักอยู่ที่ ชั้น ${floor}`;
+                        resultMessage = `สืบทราบว่า: คุณ ${targetPlayer.name} พักอยู่ที่ ชั้น ${floor}`;
                     } else {
                         resultMessage = `เป้าหมายไม่ได้อยู่ในห้องพักตอนนี้`;
                     }
@@ -621,7 +621,7 @@
                 else if (me.role === "Witness" && payload.type === "FLOOR") {
                     const refFloor = parseInt(payload.target, 10);
                     deferClueToNightResolve = true;
-                    resultMessage = `👁️ บันทึกชั้นอ้างอิงชั้นที่ ${refFloor} เรียบร้อย ระบบจะสรุปผลเปรียบเทียบชั้นที่ฆาตกรลงมือและชั้นที่ฆาตกรพักอยู่เมื่อจบคืนนี้`;
+                    resultMessage = `👁️ ระบบจะสรุปผลชั้นที่ฆาตกรลงมือและชั้นที่ฆาตกรพักอยู่เมื่อจบคืนนี้`;
                 }
                 else {
                     resultMessage = `💤 เข้านอนเรียบร้อย`;
