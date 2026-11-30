@@ -245,47 +245,68 @@
             Drunk: "ทำตัวให้คนสงสัยและโหวตคุณออกตอนกลางวัน เพื่อชนะคนเดียว! (สุ่มย้ายห้องได้ 1 ครั้งต่อเกม)",
             Tourist: "คุณคือนักท่องเที่ยวผู้บริสุทธิ์ ไม่มีภารกิจช่วงกลางคืน กรุณาหลับตาและรอเช้าวันใหม่"
         };
-        
-        const urlParams = new URLSearchParams(window.location.search);
-        const roomCodeFromURL = urlParams.get('room');
 
-        let playerData;
-        try {
-            playerData = JSON.parse(localStorage.getItem("hotel_murder_session"));
-        } catch (error) {
-            playerData = null;
+        function clearTabSession(targetPid = null) {
+            const activePid = targetPid || sessionStorage.getItem("hotel_murder_active_pid");
+            if (activePid) {
+                sessionStorage.removeItem(`hotel_murder_session_${activePid}`);
+            }
+            if (!targetPid || sessionStorage.getItem("hotel_murder_active_pid") === targetPid) {
+                sessionStorage.removeItem("hotel_murder_active_pid");
+            }
         }
-    
-        if (!playerData || !playerData.playerId) {
+
+        function loadTabSession(urlRoomCode, urlPlayerId) {
+            if (!urlPlayerId) return null;
+            const raw = sessionStorage.getItem(`hotel_murder_session_${urlPlayerId}`);
+            if (!raw) return null;
+
+            try {
+                const parsed = JSON.parse(raw);
+                if (!parsed || parsed.playerId !== urlPlayerId) return null;
+                if (urlRoomCode && parsed.roomCode && parsed.roomCode !== urlRoomCode) return null;
+                return parsed;
+            } catch (error) {
+                return null;
+            }
+        }
+
+        function redirectToHome(title, text) {
             Swal.fire({
-                icon: 'error',
-                title: 'ไม่พบข้อมูลผู้เล่น',
-                text: 'กรุณาเข้าสู่ระบบใหม่อีกครั้ง',
+                icon: 'warning',
+                title,
+                text,
                 confirmButtonColor: '#f59e0b',
                 background: '#0f172a',
                 color: '#f8fafc'
             }).then(() => {
                 window.location.href = "index.html";
             });
-            throw new Error("Player data not found");
+        }
+        
+        const urlParams = new URLSearchParams(window.location.search);
+        const roomCodeFromURL = (urlParams.get("room") || "").trim().toUpperCase();
+        const playerIdFromURL = (urlParams.get("pid") || "").trim();
+
+        const playerData = loadTabSession(roomCodeFromURL, playerIdFromURL);
+    
+        if (!playerData || !playerData.playerId) {
+            clearTabSession(playerIdFromURL || null);
+            redirectToHome('ไม่พบ Session ของแท็บนี้', 'กรุณาเข้าสู่ระบบหรือเลือกห้องจากหน้าแรกใหม่อีกครั้ง');
+            throw new Error("Tab session not found");
         }
     
-        const roomCode = playerData.roomCode || roomCodeFromURL;
+        const roomCode = roomCodeFromURL || playerData.roomCode;
         const playerId = playerData.playerId;
         const playerName = playerData.playerName || playerData.name || "ผู้เล่นนิรนาม"; 
     
         if (!roomCode) {
-            Swal.fire({
-                icon: 'error',
-                title: 'ไม่พบรหัสห้อง',
-                confirmButtonColor: '#f59e0b',
-                background: '#0f172a',
-                color: '#f8fafc'
-            }).then(() => {
-                window.location.href = "index.html";
-            });
+            clearTabSession(playerId);
+            redirectToHome('ไม่พบรหัสห้อง', 'กรุณากลับไปหน้าแรกเพื่อระบุรหัสห้อง');
             throw new Error("Room code not found");
         }
+
+        sessionStorage.setItem("hotel_murder_active_pid", playerId);
 
         const roomRef = ref(db, `rooms/${roomCode}`);
 
@@ -1259,6 +1280,7 @@
 
         onValue(roomRef, (snapshot) => {
             if (!snapshot.exists()) {
+                clearTabSession(playerId);
                 Swal.fire({
                     icon: 'warning',
                     title: 'ห้องนี้ถูกลบแล้ว',
@@ -1266,7 +1288,6 @@
                     background: '#0f172a',
                     color: '#f8fafc'
                 }).then(() => {
-                    localStorage.removeItem("hotel_murder_session");
                     window.location.href = "index.html";
                 });
                 return;
@@ -1279,6 +1300,7 @@
 
             const me = players[playerId];
             if (!me) {
+                clearTabSession(playerId);
                 Swal.fire({
                     icon: 'error',
                     title: 'คุณไม่ได้อยู่ในห้องนี้แล้ว',
@@ -1286,7 +1308,6 @@
                     background: '#0f172a',
                     color: '#f8fafc'
                 }).then(() => {
-                    localStorage.removeItem("hotel_murder_session");
                     window.location.href = "index.html";
                 });
                 return;
@@ -1785,7 +1806,7 @@
                 color: '#f8fafc'
             }).then((result) => {
                 if (result.isConfirmed) {
-                    localStorage.removeItem("hotel_murder_session");
+                    clearTabSession(playerId);
                     window.location.href = "index.html";
                 }
             });
