@@ -337,12 +337,14 @@
         let settingCrimeSceneCount = 0;
         let previousAliveState = true;
 
-        function getMaxActiveFloor(playerCountOrMax, playersObj = null) {
-            const actualCount = playersObj ? Object.keys(playersObj).length : (playerCountOrMax || 5);
-            const capped = Math.max(5, Math.min(actualCount, MAX_ROOM_PLAYERS));
-            const closedFloors = Math.max(0, 9 - capped);
-            return 9 - closedFloors;
-        }
+        function getMaxActiveFloor(playerCountOrMax, playersObj = null, roomMaxPlayers = null) {
+    const actualCount = playersObj ? Object.keys(playersObj).length : 0;
+    const configuredMax = roomMaxPlayers || (typeof playerCountOrMax === "number" ? playerCountOrMax : 0);
+    const effectiveCount = Math.max(actualCount, configuredMax, 5);
+    const capped = Math.min(effectiveCount, MAX_ROOM_PLAYERS);
+    const closedFloors = Math.max(0, 9 - capped);
+    return 9 - closedFloors;
+}
 
         function getMaxTurns(playersObj) {
             const count = Object.keys(playersObj || {}).length;
