@@ -192,6 +192,23 @@
         </div>
     </div>
 
+    <!-- Modal แอคชั่นช่วงกลางคืนตามบทบาท -->
+    <div id="nightActionModal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm hidden items-center justify-center p-4 z-50">
+        <div class="bg-slate-900 border border-amber-500/40 p-6 rounded-2xl max-w-md w-full space-y-4 shadow-2xl">
+            <div class="flex justify-between items-start gap-2">
+                <div>
+                    <h3 id="nightModalTitle" class="text-lg font-bold text-amber-400">🌙 ภารกิจคืนนี้ของคุณ</h3>
+                    <p id="nightModalProgress" class="text-xs text-slate-400 mt-0.5">-</p>
+                </div>
+                <button onclick="closeNightActionModal()" class="text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg bg-slate-800">
+                    ปิด
+                </button>
+            </div>
+            <p id="nightModalDesc" class="text-xs sm:text-sm text-slate-300 leading-relaxed">-</p>
+            <div id="nightModalControls" class="space-y-2 pt-1"></div>
+        </div>
+    </div>
+
     <script type="module">
         import {
             db,
@@ -320,12 +337,11 @@
         let settingCrimeSceneCount = 0;
         let previousAliveState = true;
 
-        function getMaxActiveFloor(maxPlayers) {
-            const capped = Math.min(maxPlayers || 6, MAX_ROOM_PLAYERS);
-            if (capped <= 6) return 6;
-            if (capped === 7) return 7;
-            if (capped === 8) return 8;
-            return 9;
+        function getMaxActiveFloor(playerCountOrMax, playersObj = null) {
+            const actualCount = playersObj ? Object.keys(playersObj).length : (playerCountOrMax || 5);
+            const capped = Math.max(5, Math.min(actualCount, MAX_ROOM_PLAYERS));
+            const closedFloors = Math.max(0, 9 - capped);
+            return 9 - closedFloors;
         }
 
         function getMaxTurns(playersObj) {
@@ -670,8 +686,7 @@
             const me = players[playerId];
             if (!me || me.role !== "Drunk" || me.hasUsedDrunkSwap) return;
 
-            const maxPlayers = Math.min(currentRoomData.maxPlayers || 6, MAX_ROOM_PLAYERS);
-            const maxActiveFloor = getMaxActiveFloor(maxPlayers);
+            const maxActiveFloor = getMaxActiveFloor(Object.keys(players).length, players);
             const closedRooms = currentRoomData.closedRooms || {};
 
             const occupiedRooms = new Set();
@@ -828,9 +843,158 @@
             });
         }
 
+        const nightActionModal = document.getElementById("nightActionModal");
+        const nightModalTitle = document.getElementById("nightModalTitle");
+        const nightModalProgress = document.getElementById("nightModalProgress");
+        const nightModalDesc = document.getElementById("nightModalDesc");
+        const nightModalControls = document.getElementById("nightModalControls");
+        let lastOpenedNightKey = "";
+
+        window.closeNightActionModal = function() {
+            nightActionModal.classList.remove("flex");
+            nightActionModal.classList.add("hidden");
+        };
+
+        window.openNightActionModal = function() {
+            if (!currentRoomData || !currentRoomData.players || !currentRoomData.players[playerId]) return;
+            const data = currentRoomData;
+            const me = data.players[playerId];
+            if (data.status !== "NIGHT" || !me.isAlive) return;
+
+            const players = data.players || {};
+            const aliveIds = Object.keys(players).filter(id => players[id].isAlive);
+            const nightActions = data.nightActions || {};
+            const myAction = nightActions[playerId];
+            const activeNightRoleIds = aliveIds.filter(id => players[id].role !== "Tourist");
+            const submittedCount = activeNightRoleIds.filter(id => nightActions[id]).length;
+
+            nightModalTitle.textContent = `🌙 ภารกิจคืนนี้ (${ROLE_NAMES_TH[me.role] || me.role})`;
+            nightModalProgress.textContent = `ดำเนินการแล้ว ${submittedCount}/${activeNightRoleIds.length} คน`;
+            nightModalControls.innerHTML = "";
+
+            if (me.role === "Tourist") {
+                nightModalDesc.innerHTML = `<span class="text-slate-400">💤 คุณคือ <b>นักท่องเที่ยว (Tourist)</b> ไม่มีภารกิจช่วงกลางคืน กรุณาหลับตาและรอเพื่อนร่วมห้องดำเนินการจนถึงเช้า...</span>`;
+                nightActionModal.classList.remove("hidden");
+                nightActionModal.classList.add("flex");
+                return;
+            }
+
+            if (myAction) {
+                nightModalDesc.innerHTML = `<span class="text-emerald-400 font-bold">✅ คุณได้ปฏิบัติภารกิจคืนนี้เรียบร้อยแล้ว (${myAction.label})</span>`;
+                nightActionModal.classList.remove("hidden");
+                nightActionModal.classList.add("flex");
+                return;
+            }
+
+            if (me.role === "Drunk") {
+                if (!me.hasUsedDrunkSwap) {
+                    nightModalDesc.textContent = "🍻 คุณคือคนเมา สามารถสุ่มย้ายไปห้องว่างอื่นได้ 1 ครั้งตลอดเกม หรือนอนห้องเดิม";
+                    const randomMoveBtn = document.createElement("button");
+                    randomMoveBtn.className = "w-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition shadow";
+                    randomMoveBtn.textContent = "🎲 สุ่มย้ายห้องใหม่ให้อัตโนมัติ (ใช้ได้ 1 ครั้ง/เกม)";
+                    randomMoveBtn.onclick = () => {
+                        closeNightActionModal();
+                        Swal.fire({
+                            title: 'ยืนยันสุ่มย้ายห้อง?',
+                            text: 'ระบบจะสุ่มห้องว่างที่ไม่มีคนอยู่ให้คุณทันที (ใช้สิทธิ์ได้ครั้งเดียวตลอดเกม)',
+                            icon: 'question',
+                            showCancelButton: true,
+                            confirmButtonColor: '#f59e0b',
+                            cancelButtonColor: '#64748b',
+                            confirmButtonText: 'สุ่มย้ายเลย!',
+                            cancelButtonText: 'ยกเลิก',
+                            background: '#0f172a',
+                            color: '#f8fafc'
+                        }).then((res) => {
+                            if (res.isConfirmed) triggerDrunkRandomMove();
+                        });
+                    };
+                    nightModalControls.appendChild(randomMoveBtn);
+                } else {
+                    nightModalDesc.textContent = "🍻 คุณใช้สิทธิ์สุ่มย้ายห้องไปแล้วในเกมนี้ คืนนี้ต้องนอนพักห้องเดิม";
+                }
+
+                const sleepBtn = document.createElement("button");
+                sleepBtn.className = "w-full bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold py-2.5 rounded-xl text-xs transition border border-slate-700";
+                sleepBtn.textContent = "💤 นอนพักห้องเดิมต่อ";
+                sleepBtn.onclick = () => {
+                    closeNightActionModal();
+                    openConfirmModal("ยืนยันห้องเดิม", "ยืนยันนอนพักห้องเดิมในคืนนี้ใช่หรือไม่?", "💤", { type: "SLEEP", target: me.currentRoom, label: "นอนห้องเดิม" });
+                };
+                nightModalControls.appendChild(sleepBtn);
+                nightActionModal.classList.remove("hidden");
+                nightActionModal.classList.add("flex");
+                return;
+            }
+
+            const role = me.role;
+            nightModalDesc.textContent = ROLE_DESCRIPTIONS[role] || "เลือกดำเนินการในคืนนี้";
+            const maxFloor = getMaxActiveFloor(Object.keys(players).length, players);
+
+            if (role === "Murderer" || role === "Keymaster") {
+                const mapHintBtn = document.createElement("button");
+                mapHintBtn.className = "w-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition";
+                mapHintBtn.textContent = "🏨 ไปเลือกหมายเลขห้องบนแผนผังโรงแรม";
+                mapHintBtn.onclick = () => closeNightActionModal();
+                nightModalControls.appendChild(mapHintBtn);
+            }
+            else if (role === "Housekeeper" || role === "Witness") {
+                const grid = document.createElement("div");
+                grid.className = "grid grid-cols-3 gap-2";
+                for (let f = 1; f <= maxFloor; f++) {
+                    const btn = document.createElement("button");
+                    btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-bold py-2 rounded-xl text-xs border border-slate-700 transition";
+                    btn.textContent = `ชั้น ${f}`;
+                    btn.onclick = () => {
+                        closeNightActionModal();
+                        const actionTitleStr = role === "Witness" ? "ยืนยันเฝ้าดูชั้น" : "ยืนยันตรวจสอบ";
+                        openConfirmModal(actionTitleStr, `ยืนยันเลือก ชั้นที่ ${f} ใช่หรือไม่?`, "🔍", { type: "FLOOR", target: f, label: `ชั้น ${f}` });
+                    };
+                    grid.appendChild(btn);
+                }
+                nightModalControls.appendChild(grid);
+            }
+            else if (role === "Glazier") {
+                const grid = document.createElement("div");
+                grid.className = "grid grid-cols-3 gap-2";
+                ["01", "02", "03"].forEach(col => {
+                    const btn = document.createElement("button");
+                    btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-bold py-2.5 rounded-xl text-xs border border-slate-700 transition";
+                    btn.textContent = `แถวห้อง ${col}`;
+                    btn.onclick = () => {
+                        closeNightActionModal();
+                        openConfirmModal("ยืนยันสแกนแนวตั้ง", `ยืนยันสแกนแนวตั้ง คอลัมน์ห้อง ${col} ใช่หรือไม่?`, "🪟", { type: "COLUMN", target: col, label: `คอลัมน์ ${col}` });
+                    };
+                    grid.appendChild(btn);
+                });
+                nightModalControls.appendChild(grid);
+            }
+            else if (role === "Detective" || role === "Accomplice") {
+                const grid = document.createElement("div");
+                grid.className = "grid grid-cols-2 gap-2";
+                aliveIds.forEach(targetId => {
+                    if (targetId === playerId) return;
+                    const targetP = players[targetId];
+                    const btn = document.createElement("button");
+                    btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-semibold py-2 px-3 rounded-xl text-xs border border-slate-700 transition truncate";
+                    btn.textContent = `👤 ${targetP.name}`;
+                    btn.onclick = () => {
+                        closeNightActionModal();
+                        openConfirmModal("ยืนยันการสะกดรอย", `ยืนยันสืบหาชั้นที่ ${targetP.name} พักอยู่ใช่หรือไม่?`, "👥", { type: "PLAYER", target: targetId, label: `สืบ ${targetP.name}` });
+                    };
+                    grid.appendChild(btn);
+                });
+                nightModalControls.appendChild(grid);
+            }
+
+            nightActionModal.classList.remove("hidden");
+            nightActionModal.classList.add("flex");
+        };
+
         function renderRoleActionPanel(data, me) {
             if (!me.isAlive || data.status === "WAITING" || data.status === "SETUP" || data.status === "WAITING_CRIME_SCENE" || data.status === "SETUP_CRIME_SCENE" || data.status === "ENDED") {
                 roleActionPanel.classList.add("hidden");
+                closeNightActionModal();
                 return;
             }
 
@@ -843,123 +1007,34 @@
             if (data.status === "NIGHT") {
                 const nightActions = data.nightActions || {};
                 const myAction = nightActions[playerId];
-                
                 const activeNightRoleIds = aliveIds.filter(id => players[id].role !== "Tourist");
                 const submittedCount = activeNightRoleIds.filter(id => nightActions[id]).length;
 
-                actionTitle.textContent = `🌙 ภารกิจคืนนี้ของคุณ`;
+                actionTitle.textContent = `🌙 ภารกิจคืนนี้ของคุณ (Modal)`;
                 actionProgress.textContent = `ดำเนินการแล้ว ${submittedCount}/${activeNightRoleIds.length} คน`;
 
-                if (me.role === "Tourist") {
-                    actionDesc.innerHTML = `<span class="text-slate-400">💤 คุณคือ <b>นักท่องเที่ยว (Tourist)</b> ไม่มีภารกิจช่วงกลางคืน กรุณาหลับตาและรอเพื่อนร่วมห้องดำเนินการจนถึงเช้า...</span>`;
-                    return;
-                }
+                if (myAction || me.role === "Tourist") {
+                    closeNightActionModal();
+                    actionDesc.innerHTML = myAction
+                        ? `<span class="text-emerald-400 font-bold">✅ คุณได้ปฏิบัติภารกิจคืนนี้เรียบร้อยแล้ว (${myAction.label})</span>`
+                        : `<span class="text-slate-400">💤 คุณคือ <b>นักท่องเที่ยว (Tourist)</b> ไม่มีภารกิจช่วงกลางคืน กรุณาหลับตาและรอจนถึงเช้า...</span>`;
+                } else {
+                    actionDesc.textContent = "หน้าต่างภารกิจกลางคืนเปิดอัตโนมัติ หรือกดปุ่มด้านล่างเพื่อเปิด Modal ทำแอคชั่น";
+                    const openModalBtn = document.createElement("button");
+                    openModalBtn.className = "w-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition shadow";
+                    openModalBtn.textContent = "🌙 เปิดหน้าต่างภารกิจคืนนี้";
+                    openModalBtn.onclick = () => openNightActionModal();
+                    customActionControls.appendChild(openModalBtn);
 
-                if (me.role === "Drunk") {
-                    if (myAction) {
-                        actionDesc.innerHTML = `<span class="text-emerald-400 font-bold">✅ คุณได้เลือกห้องพักคืนนี้เรียบร้อยแล้ว (${myAction.label})</span>`;
-                        return;
+                    const nightKey = `${data.nightCount || 1}_${me.role}`;
+                    if (lastOpenedNightKey !== nightKey) {
+                        lastOpenedNightKey = nightKey;
+                        openNightActionModal();
                     }
-
-                    if (!me.hasUsedDrunkSwap) {
-                        actionDesc.textContent = "🍻 คุณคือคนเมา สามารถสุ่มย้ายไปห้องว่างอื่นได้ 1 ครั้งตลอดเกม หรือนอนห้องเดิม";
-                        const randomMoveBtn = document.createElement("button");
-                        randomMoveBtn.className = "w-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold py-2.5 rounded-xl text-xs transition shadow mb-2";
-                        randomMoveBtn.textContent = "🎲 สุ่มย้ายห้องใหม่ให้อัตโนมัติ (ใช้ได้ 1 ครั้ง/เกม)";
-                        randomMoveBtn.onclick = () => {
-                            Swal.fire({
-                                title: 'ยืนยันสุ่มย้ายห้อง?',
-                                text: 'ระบบจะสุ่มห้องว่างที่ไม่มีคนอยู่ให้คุณทันที (ใช้สิทธิ์ได้ครั้งเดียวตลอดเกม)',
-                                icon: 'question',
-                                showCancelButton: true,
-                                confirmButtonColor: '#f59e0b',
-                                cancelButtonColor: '#64748b',
-                                confirmButtonText: 'สุ่มย้ายเลย!',
-                                cancelButtonText: 'ยกเลิก',
-                                background: '#0f172a',
-                                color: '#f8fafc'
-                            }).then((res) => {
-                                if (res.isConfirmed) triggerDrunkRandomMove();
-                            });
-                        };
-                        customActionControls.appendChild(randomMoveBtn);
-                    } else {
-                        actionDesc.textContent = "🍻 คุณใช้สิทธิ์สุ่มย้ายห้องไปแล้วในเกมนี้ คืนนี้ต้องนอนพักห้องเดิม";
-                    }
-
-                    const sleepBtn = document.createElement("button");
-                    sleepBtn.className = "w-full bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold py-2 rounded-xl text-xs transition";
-                    sleepBtn.textContent = "💤 นอนพักห้องเดิมต่อ";
-                    sleepBtn.onclick = () => {
-                        openConfirmModal("ยืนยันห้องเดิม", "ยืนยันนอนพักห้องเดิมในคืนนี้ใช่หรือไม่?", "💤", { type: "SLEEP", target: me.currentRoom, label: "นอนห้องเดิม" });
-                    };
-                    customActionControls.appendChild(sleepBtn);
-                    return;
-                }
-
-                if (myAction) {
-                    actionDesc.innerHTML = `<span class="text-emerald-400 font-bold">✅ คุณได้ปฏิบัติภารกิจคืนนี้เรียบร้อยแล้ว (${myAction.label})</span>`;
-                    return;
-                }
-
-                const role = me.role;
-                actionDesc.textContent = ROLE_DESCRIPTIONS[role] || "เลือกดำเนินการในคืนนี้";
-                const maxFloor = getMaxActiveFloor(data.maxPlayers || 6);
-
-                if (role === "Murderer" || role === "Keymaster") {
-                    customActionControls.innerHTML = `
-                        <div class="text-xs text-amber-300 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-xl text-center">
-                            👆 กรุณากดเลือก หมายเลขห้อง (ที่ไม่ใช่ห้องปิด) จากแผนผังโรงแรมด้านล่าง
-                        </div>
-                    `;
-                }
-                else if (role === "Housekeeper" || role === "Witness") {
-                    const grid = document.createElement("div");
-                    grid.className = "grid grid-cols-3 gap-2";
-                    for (let f = 1; f <= maxFloor; f++) {
-                        const btn = document.createElement("button");
-                        btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-bold py-2 rounded-xl text-xs border border-slate-700 transition";
-                        btn.textContent = `ชั้น ${f}`;
-                        btn.onclick = () => {
-                            const actionTitleStr = role === "Witness" ? "ยืนยันเฝ้าดูชั้น" : "ยืนยันตรวจสอบ";
-                            openConfirmModal(actionTitleStr, `ยืนยันเลือก ชั้นที่ ${f} ใช่หรือไม่?`, "🔍", { type: "FLOOR", target: f, label: `ชั้น ${f}` });
-                        };
-                        grid.appendChild(btn);
-                    }
-                    customActionControls.appendChild(grid);
-                }
-                else if (role === "Glazier") {
-                    const grid = document.createElement("div");
-                    grid.className = "grid grid-cols-3 gap-2";
-                    ["01", "02", "03"].forEach(col => {
-                        const btn = document.createElement("button");
-                        btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-bold py-2.5 rounded-xl text-xs border border-slate-700 transition";
-                        btn.textContent = `แถวห้อง ${col}`;
-                        btn.onclick = () => {
-                            openConfirmModal("ยืนยันสแกนแนวตั้ง", `ยืนยันสแกนแนวตั้ง คอลัมน์ห้อง ${col} ใช่หรือไม่?`, "🪟", { type: "COLUMN", target: col, label: `คอลัมน์ ${col}` });
-                        };
-                        grid.appendChild(btn);
-                    });
-                    customActionControls.appendChild(grid);
-                }
-                else if (role === "Detective" || role === "Accomplice") {
-                    const grid = document.createElement("div");
-                    grid.className = "grid grid-cols-2 gap-2";
-                    aliveIds.forEach(targetId => {
-                        if (targetId === playerId) return;
-                        const targetP = players[targetId];
-                        const btn = document.createElement("button");
-                        btn.className = "bg-slate-800 hover:bg-amber-500 hover:text-slate-950 text-slate-200 font-semibold py-2 px-3 rounded-xl text-xs border border-slate-700 transition truncate";
-                        btn.textContent = `👤 ${targetP.name}`;
-                        btn.onclick = () => {
-                            openConfirmModal("ยืนยันการสะกดรอย", `ยืนยันสืบหาชั้นที่ ${targetP.name} พักอยู่ใช่หรือไม่?`, "👥", { type: "PLAYER", target: targetId, label: `สืบ ${targetP.name}` });
-                        };
-                        grid.appendChild(btn);
-                    });
-                    customActionControls.appendChild(grid);
                 }
             } 
             else if (data.status === "DAY") {
+                closeNightActionModal();
                 const dayPhase = data.dayPhase || "NOMINATE";
 
                 if (dayPhase === "NOMINATE") {
@@ -1003,10 +1078,11 @@
 
         function renderHotelMap(data, me) {
             hotelMapContainer.innerHTML = "";
-            const maxPlayers = Math.min(data.maxPlayers || 6, MAX_ROOM_PLAYERS);
+            const players = data.players || {};
+            const playerIds = Object.keys(players);
             const gameStatusState = data.status || "WAITING";
             const dayPhase = data.dayPhase || "NOMINATE";
-            const maxActiveFloor = getMaxActiveFloor(maxPlayers);
+            const maxActiveFloor = getMaxActiveFloor(playerIds.length, players);
             const closedRooms = data.closedRooms || {};
             const roomLabels = data.roomLabels || {};
             const nominatedRooms = data.nominatedRooms || [];
@@ -1679,3 +1755,4 @@
 
 </body>
 </html>
+```[cite: 4, 5]
