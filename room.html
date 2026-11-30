@@ -338,13 +338,13 @@
         let previousAliveState = true;
 
         function getMaxActiveFloor(playerCountOrMax, playersObj = null, roomMaxPlayers = null) {
-    const actualCount = playersObj ? Object.keys(playersObj).length : 0;
-    const configuredMax = roomMaxPlayers || (typeof playerCountOrMax === "number" ? playerCountOrMax : 0);
-    const effectiveCount = Math.max(actualCount, configuredMax, 5);
-    const capped = Math.min(effectiveCount, MAX_ROOM_PLAYERS);
-    const closedFloors = Math.max(0, 9 - capped);
-    return 9 - closedFloors;
-}
+            const actualCount = playersObj ? Object.keys(playersObj).length : 0;
+            const configuredMax = Number(roomMaxPlayers) || (typeof playerCountOrMax === "number" ? playerCountOrMax : 0);
+            const effectiveCount = Math.max(actualCount, configuredMax, 5);
+            const capped = Math.min(effectiveCount, MAX_ROOM_PLAYERS);
+            const closedFloors = Math.max(0, 9 - capped);
+            return 9 - closedFloors;
+        }
 
         function getMaxTurns(playersObj) {
             const count = Object.keys(playersObj || {}).length;
@@ -688,7 +688,7 @@
             const me = players[playerId];
             if (!me || me.role !== "Drunk" || me.hasUsedDrunkSwap) return;
 
-            const maxActiveFloor = getMaxActiveFloor(Object.keys(players).length, players);
+            const maxActiveFloor = getMaxActiveFloor(Object.keys(players).length, players, currentRoomData.maxPlayers);
             const closedRooms = currentRoomData.closedRooms || {};
 
             const occupiedRooms = new Set();
@@ -931,7 +931,7 @@
 
             const role = me.role;
             nightModalDesc.textContent = ROLE_DESCRIPTIONS[role] || "เลือกดำเนินการในคืนนี้";
-            const maxFloor = getMaxActiveFloor(Object.keys(players).length, players);
+            const maxFloor = getMaxActiveFloor(Object.keys(players).length, players, data.maxPlayers);
 
             if (role === "Murderer" || role === "Keymaster") {
                 const mapHintBtn = document.createElement("button");
@@ -1084,7 +1084,7 @@
             const playerIds = Object.keys(players);
             const gameStatusState = data.status || "WAITING";
             const dayPhase = data.dayPhase || "NOMINATE";
-            const maxActiveFloor = getMaxActiveFloor(playerIds.length, players);
+            const maxActiveFloor = getMaxActiveFloor(playerIds.length, players, data.maxPlayers);
             const closedRooms = data.closedRooms || {};
             const roomLabels = data.roomLabels || {};
             const nominatedRooms = data.nominatedRooms || [];
@@ -1757,4 +1757,3 @@
 
 </body>
 </html>
-```[cite: 4, 5]
