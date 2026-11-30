@@ -860,22 +860,23 @@
 
                 if (murdererTargetRoom) {
                     if (murdererTargetRoom === lockedRoom) {
-                        newsMessage = `เมื่อคืนฆาตกรบุกไปที่ห้อง ${murdererTargetRoom} แต่ประตูถูกล็อกไว้อย่างแน่นหนา! ไม่มีใครเสียชีวิต`;
+                        newsMessage = `🔒 <b>เหตุการณ์ยามค่ำคืน:</b> ฆาตกรบุกไปที่ห้อง <b>${murdererTargetRoom}</b> แต่ประตูถูกล็อกไว้อย่างแน่นหนา! ไม่มีผู้ใดถูกฆาตกรรม`;
                     } else {
                         const victimId = aliveIds.find(pid => players[pid].currentRoom === murdererTargetRoom);
                         if (victimId) {
                             players[victimId].isAlive = false;
+                            players[victimId].deathCause = "MURDER";
                             closedRooms[murdererTargetRoom] = true;
                             roomLabels[murdererTargetRoom] = "ฆาตกรรม";
-                            newsMessage = `เกิดเหตุฆาตกรรมขึ้นที่ห้อง ${murdererTargetRoom}! พบศพของ "${players[victimId].name}" ➔ เสียชีวิตในห้องพัก`;
+                            newsMessage = `🗡️ <b>เหตุฆาตกรรมยามค่ำคืน:</b> พบศพของ "<b>${players[victimId].name}</b>" ถูกฆาตกรรมเสียชีวิตภายในห้อง <b>${murdererTargetRoom}</b>`;
                         } else {
                             closedRooms[murdererTargetRoom] = true;
                             roomLabels[murdererTargetRoom] = "ห้องว่าง";
-                            newsMessage = `เมื่อคืนมีเสียงดังผิดปกติที่ห้อง ${murdererTargetRoom} แต่ห้องนั้นไม่มีคนอยู่ ➔ (ห้องนี้คือห้องว่าง)`;
+                            newsMessage = `🌙 <b>เหตุการณ์ยามค่ำคืน:</b> ฆาตกรบุกเข้าไปที่ห้อง <b>${murdererTargetRoom}</b> แต่ไม่พบผู้เข้าพักอยู่ในห้องนั้น (ห้องว่าง)`;
                         }
                     }
                 } else {
-                    newsMessage = "เมื่อคืนเหตุการณ์สงบเงียบ ไม่มีใครได้รับอันตราย";
+                    newsMessage = "🌙 <b>เหตุการณ์ยามค่ำคืน:</b> คืนที่ผ่านมาเงียบสงบ ไม่มีการลอบสังหารเกิดขึ้น";
                 }
 
                 data.players = players;
@@ -1314,10 +1315,18 @@
             }
 
             if (previousAliveState === true && me.isAlive === false && data.status !== "WAITING" && data.status !== "SETUP") {
+                const isLynched = me.deathCause === "LYNCH";
+                const deathTitle = isLynched
+                    ? '⚖️ คุณถูกโหวตรุมประชาทัณฑ์!'
+                    : '🗡️ คุณถูกฆาตกรรมในยามค่ำคืน!';
+                const deathText = isLynched
+                    ? 'ผู้เล่นลงมติโหวตให้คุณออกจากเกม กรุณาปิดปากเงียบและห้ามใบ้เบาะแสให้ผู้เล่นที่ยังรอดชีวิต!'
+                    : 'คุณถูกลอบสังหารในห้องพักช่วงกลางคืน กรุณาปิดปากเงียบและห้ามใบ้เบาะแสให้ผู้เล่นที่ยังรอดชีวิต!';
+
                 Swal.fire({
                     icon: 'error',
-                    title: '💀 คุณเสียชีวิตแล้ว!',
-                    text: 'คุณถูกฆาตกรรมหรือถูกรุมประชาทัณฑ์ออกจากเกม กรุณาปิดปากเงียบและห้ามใบ้เบาะแสให้ผู้เล่นที่ยังรอดชีวิต!',
+                    title: deathTitle,
+                    text: deathText,
                     confirmButtonColor: '#e11d48',
                     background: '#0f172a',
                     color: '#f8fafc'
@@ -1656,10 +1665,11 @@
                                 if (targetPlayerId) {
                                     roomLabels[highestRoom] = "ประชาทัณฑ์";
                                     players[targetPlayerId].isAlive = false;
+                                    players[targetPlayerId].deathCause = "LYNCH";
                                     const executedPlayer = players[targetPlayerId];
 
                                     if (executedPlayer.role === "Murderer") {
-                                        executionMsg += `⚖️ ผลโหวตสูงสุดตกที่ห้อง ${highestRoom}! ผู้เล่นที่ถูกประชาทัณฑ์คือ "${executedPlayer.name}" ซึ่งเป็น 🗡️ ฆาตกร! ฝั่งคนดีชนะเกมนี้!`;
+                                        executionMsg += `⚖️ <b>ผลโหวตรุมประชาทัณฑ์:</b> ผู้เล่นลงมติขับ "<b>${executedPlayer.name}</b>" (ห้อง ${highestRoom}) ซึ่งคือ 🗡️ <b>ฆาตกร</b> ออกจากเกม! ฝั่งคนดีชนะเกมนี้!`;
                                         data.status = "ENDED";
                                         data.winner = "GOOD";
                                         data.endMessage = `🎉 โหวตประชาทัณฑ์ถูกตัวฆาตกร (${executedPlayer.name}) สำเร็จ! ฝั่งคนดีชนะเกมนี้!`;
@@ -1669,7 +1679,7 @@
                                         data.roomLabels = roomLabels;
                                         return data;
                                     } else if (executedPlayer.role === "Drunk") {
-                                        executionMsg += `⚖️ ผลโหวตสูงสุดตกที่ห้อง ${highestRoom}! ผู้เล่นที่ถูกประชาทัณฑ์คือ "${executedPlayer.name}" ซึ่งเป็น 🍻คนเมา! คนเมา ชนะเกมนี้คนเดียว!`;
+                                        executionMsg += `⚖️ <b>ผลโหวตรุมประชาทัณฑ์:</b> ผู้เล่นลงมติขับ "<b>${executedPlayer.name}</b>" (ห้อง ${highestRoom}) ซึ่งคือ 🍻 <b>คนเมา</b> ออกจากเกม! คนเมาชนะเกมนี้คนเดียว!`;
                                         data.status = "ENDED";
                                         data.winner = "DRUNK";
                                         data.endMessage = `🍻 ผู้เล่น "${executedPlayer.name}" คือคนเมาที่ถูกโหวตประชาทัณฑ์สำเร็จ! คนเมา ชนะเกมนี้คนเดียว!`;
@@ -1679,14 +1689,14 @@
                                         data.roomLabels = roomLabels;
                                         return data;
                                     } else {
-                                        executionMsg += `⚖️ ผลโหวตสูงสุดตกที่ห้อง ${highestRoom}! ผู้เล่น "${executedPlayer.name}" ถูกโหวตประชาทัณฑ์`;
+                                        executionMsg += `⚖️ <b>ผลโหวตรุมประชาทัณฑ์:</b> ผู้เล่นลงมติขับ "<b>${executedPlayer.name}</b>" (ห้อง ${highestRoom}) ออกจากเกม`;
                                     }
                                 } else {
                                     roomLabels[highestRoom] = "ห้องว่าง";
-                                    executionMsg += `⚖️ ผลโหวตสูงสุดตกที่ห้อง ${highestRoom} แต่ห้องนั้นเป็นห้องว่าง ไม่มีใครพักอยู่ ไม่มีใครถูกรุมประชาทัณฑ์`;
+                                    executionMsg += `⚖️ <b>ผลโหวตรุมประชาทัณฑ์:</b> เสียงโหวตสูงสุดตกที่ห้อง <b>${highestRoom}</b> แต่ห้องนั้นเป็นห้องว่าง ไม่มีผู้เข้าพักอยู่ จึงไม่มีใครถูกรุมประชาทัณฑ์`;
                                 }
                             } else {
-                                executionMsg += `⚖️ <b>คะแนนโหวตเท่ากันหรือไม่มีการลงคะแนน!</b> ทำให้หาฉันทามติไม่ได้ ➔ <b>รอบนี้ไม่มีใครต้องตาย ทุกคนปลอดภัย!</b>`;
+                                executionMsg += `⚖️ <b>ผลโหวตรุมประชาทัณฑ์:</b> คะแนนโหวตสูงสุดเสมอกันหรือไม่มีการลงคะแนน ➔ <b>รอบนี้ไม่มีผู้ใดถูกโหวตประชาทัณฑ์</b>`;
                             }
 
                             const currentDayNum = data.nightCount || 1;
@@ -1775,6 +1785,7 @@
                             const players = data.players || {};
                             Object.keys(players).forEach(pid => {
                                 players[pid].isAlive = true;
+                                players[pid].deathCause = null;
                                 players[pid].role = null;
                                 players[pid].currentRoom = null;
                                 players[pid].isReadySetup = false;
@@ -1815,3 +1826,5 @@
 
 </body>
 </html>
+
+ลองนำไปวางเทสต์ดูได้เลยครับ ถ้าอยากปรับโทนภาษาหรือเพิ่มรายละเอียดตรงไหนอีก แจ้งได้เลยครับ
