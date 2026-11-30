@@ -80,14 +80,37 @@
             return Math.random().toString(36).substring(2, 7).toUpperCase();
         }
 
-        // 🔍 [เพิ่มใหม่] เช็กตอนเปิดหน้าแรกว่ามี Session เก่าค้างอยู่ไหม (กรณีผู้เล่นกด Back กลับมาหรือเข้าเว็บซ้ำ)
+        function generatePlayerId() {
+            if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+                return `p_${crypto.randomUUID()}`;
+            }
+            return `p_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        }
+
+        function saveTabSession(sessionObj) {
+            const sessionKey = `hotel_murder_session_${sessionObj.playerId}`;
+            sessionStorage.setItem(sessionKey, JSON.stringify(sessionObj));
+            sessionStorage.setItem("hotel_murder_active_pid", sessionObj.playerId);
+        }
+
+        function goToRoomPage(roomCode, playerId) {
+            const params = new URLSearchParams({
+                room: roomCode,
+                pid: playerId
+            });
+            window.location.href = `room.html?${params.toString()}`;
+        }
+
+        // เช็กเฉพาะ sessionStorage ของแท็บปัจจุบัน (หากมีรหัสห้องค้างในแท็บนี้ให้เติมช่วย)
         window.addEventListener('DOMContentLoaded', () => {
-            const savedSession = localStorage.getItem("hotel_murder_session");
+            const activePid = sessionStorage.getItem("hotel_murder_active_pid");
+            if (!activePid) return;
+
+            const savedSession = sessionStorage.getItem(`hotel_murder_session_${activePid}`);
             if (savedSession) {
                 try {
                     const session = JSON.parse(savedSession);
-                    if (session.roomCode && session.playerId) {
-                        // ถ้ามีข้อมูลเก่าอยู่แล้ว ให้ใส่รหัสห้องลงในช่องอัตโนมัติเพื่อความสะดวก
+                    if (session.roomCode && session.playerId === activePid) {
                         const roomInput = document.getElementById("roomCodeInput");
                         if (roomInput && !roomInput.value) {
                             roomInput.value = session.roomCode;
@@ -110,17 +133,9 @@
             }
 
             const roomCode = generateRoomCode();
-            // เช็กว่ามี playerId เดิมอยู่แล้วไหม ถ้ามีให้ใช้ตัวเดิม (ป้องกันการสร้างซ้ำตอนกดรีเฟรช)
-            let sessionData;
-            try {
-                sessionData = JSON.parse(localStorage.getItem("hotel_murder_session"));
-            } catch (e) {
-                sessionData = null;
-            }
-
-            const playerId = (sessionData && sessionData.playerId) ? sessionData.playerId : ("p_" + Math.random().toString(36).substring(2, 8));
+            const playerId = generatePlayerId();
             const roomRef = ref(db, `rooms/${roomCode}`);
-            
+
             const roomData = {
                 status: "WAITING",
                 maxPlayers: maxPlayers,
@@ -136,14 +151,14 @@
             try {
                 await set(roomRef, roomData);
 
-                localStorage.setItem("hotel_murder_session", JSON.stringify({
+                saveTabSession({
                     roomCode,
                     playerId,
                     playerName,
                     isHost: true
-                }));
+                });
 
-                window.location.href = `room.html?room=${roomCode}`;
+                goToRoomPage(roomCode, playerId);
             } catch (error) {
                 console.error("Error creating room: ", error);
                 Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถสร้างห้องได้ กรุณาลองใหม่อีกครั้ง', ...swalTheme });
@@ -169,54 +184,45 @@
             }
 
             const roomData = snapshot.val();
-            
+
             if (roomData.status !== "WAITING") {
                 Swal.fire({ icon: 'warning', title: 'ไม่สามารถเข้าร่วมได้', text: 'ห้องนี้ได้เริ่มเกมไปแล้ว!', ...swalTheme });
                 return;
             }
 
             const players = roomData.players || {};
-            
-            // เช็กว่ามี Session เก่าและ playerId นี้อยู่ในห้องนี้อยู่แล้วหรือยัง? (กรณี Refresh หน้าจอ)
-            let existingPlayerId = null;
-            let sessionData;
+            const playerCount = Object.keys(players).length;
+
+            if (playerCount >= roomData.maxPlayers) {
+                Swal.fire({ icon: 'warning', title: 'ห้องเต็มแล้ว', text: 'จำนวนผู้เล่นในห้องนี้ครบตามกำหนดแล้ว', ...swalTheme });
+                return;
+            }
+
+            const playerId = generatePlayerId();
+
             try {
-                sessionData = JSON.parse(localStorage.getItem("hotel_murder_session"));
-            } catch (e) {
-                sessionData = null;
+                await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+                    name: playerName,
+                    isHost: false,
+                    isAlive: true
+                });
+
+                saveTabSession({
+                    roomCode,
+                    playerId,
+                    playerName,
+                    isHost: false
+                });
+
+                goToRoomPage(roomCode, playerId);
+            } catch (error) {
+                console.error("Error joining room: ", error);
+                Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถเข้าร่วมห้องได้ กรุณาลองใหม่อีกครั้ง', ...swalTheme });
             }
-
-            if (sessionData && sessionData.roomCode === roomCode && sessionData.playerId && players[sessionData.playerId]) {
-                existingPlayerId = sessionData.playerId;
-            }
-
-            const playerId = existingPlayerId || ("p_" + Math.random().toString(36).substring(2, 8));
-
-            // ถ้ารหัสผู้เล่นยังไม่มีในห้อง และห้องเต็มแล้วค่อยเช็กโควตา
-            if (!existingPlayerId) {
-                const playerCount = Object.keys(players).length;
-                if (playerCount >= roomData.maxPlayers) {
-                    Swal.fire({ icon: 'warning', title: 'ห้องเต็มแล้ว', text: 'จำนวนผู้เล่นในห้องนี้ครบตามกำหนดแล้ว', ...swalTheme });
-                    return;
-                }
-            }
-
-            // อัปเดตข้อมูลผู้เล่น (ถ้าเคยมีอยู่แล้วจะเป็นการอัปเดตชื่อเดิม ไม่สร้างคนใหม่เพิ่ม)
-            await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
-                name: playerName,
-                isHost: existingPlayerId ? (players[existingPlayerId].isHost || false) : false,
-                isAlive: true
-            });
-
-            localStorage.setItem("hotel_murder_session", JSON.stringify({
-                roomCode,
-                playerId,
-                playerName,
-                isHost: existingPlayerId ? (players[existingPlayerId].isHost || false) : false
-            }));
-
-            window.location.href = `room.html?room=${roomCode}`;
         };
     </script>
 </body>
 </html>
+```[cite: 1]
+
+ขั้นตอนถัดไปคือปรับส่วนอ่าน/ล้าง session ใน `room.html` ให้รับ `pid` จาก URL แล้วจับคู่กับ `sessionStorage` ของแท็บนั้น อยากให้ปรับเฉพาะจุด session ของ `room.html` หรือขอโค้ด `room.html` ฉบับเต็มที่รวมส่วนนี้ไว้เลยครับ?
