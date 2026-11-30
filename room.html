@@ -1419,7 +1419,7 @@
                         const partner = players[partnerId];
                         const partnerRoleName = partner.role === "Murderer" ? "ฆาตกร" : "ผู้ช่วย";
                         const partnerRoom = partner.currentRoom ? `ห้อง ${partner.currentRoom}` : "ยังไม่เลือกห้อง";
-                        partnerInfo.textContent = `🤝 คู่หูของคุณ: ${partner.name} (${partnerRoleName}) ➔ พักอยู่ ${partnerRoom}`;
+                        partnerInfo.textContent = `🤝 คู่หูของคุณคือ: ${partner.name} (${partnerRoleName}) ➔ พักอยู่ ${partnerRoom}`;
                         partnerInfo.classList.remove("hidden");
                     } else {
                         partnerInfo.classList.add("hidden");
