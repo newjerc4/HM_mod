@@ -239,9 +239,9 @@
             Accomplice: "เลือกผู้เล่น 1 คน เพื่อสืบว่าคืนนี้เขาพักอยู่ที่ชั้นไหน (ห้ามเลือกตัวเอง)",
             Keymaster: "เลือก 1 ห้องบนแผนผังเพื่อล็อกประตู ป้องกันฆาตกรบุกคืนนี้",
             Housekeeper: "เลือก 1 ชั้น เพื่อตรวจสอบว่ามีผู้เล่นพักอยู่ในชั้นนั้นกี่คน (รู้ผลทันที)",
-            Glazier: "เลือก 1 คอลัมน์ (01, 02, 03) เพื่อนับจำนวนคนที่ยังมีชีวิตในแนวตั้งทั้งหมด (รู้ผลทันที)",
+            Glazier: "เลือก 1 คอลัมน์ (01, 02, 03) เพื่อนับจำนวนคนที่ยังมีชีวิตในแนวตั้งทั้งหมดที่เปิดใช้งาน (รู้ผลทันที)",
             Detective: "เลือกผู้เล่น 1 คน เพื่อสืบว่าคืนนี้เขาพักอยู่ที่ชั้นไหน (ห้ามเลือกตัวเอง)",
-            Witness: "เลือก 1 ชั้นอ้างอิง เพื่อตรวจว่าฆาตกรมาลงมือถูกชั้นไหม ถ้าถูก จะรู้ว่าชั้นที่ฆาตกรพักอยู่ สูง ต่ำ หรือเท่ากับชั้นที่เฝ้า",
+            Witness: "เลือก 1 ชั้นอ้างอิงเพื่อเฝ้าดู ระบบจะคำนวณผลเมื่อสรุปคืนว่าฆาตกรมาลงมือถูกชั้นไหม และชั้นที่ฆาตกรพักอยู่ สูง ต่ำ หรือเท่ากับชั้นที่เฝ้า",
             Drunk: "ทำตัวให้คนสงสัยและโหวตคุณออกตอนกลางวัน เพื่อชนะคนเดียว! (สุ่มย้ายห้องได้ 1 ครั้งต่อเกม)",
             Tourist: "คุณคือนักท่องเที่ยวผู้บริสุทธิ์ ไม่มีภารกิจช่วงกลางคืน กรุณาหลับตาและรอเช้าวันใหม่"
         };
@@ -367,7 +367,7 @@
         };
 
         window.openResultModal = function(text) {
-            Swal.fire({
+            return Swal.fire({
                 icon: 'info',
                 title: '🔍 ผลการตรวจสอบ',
                 html: text,
@@ -522,6 +522,7 @@
             const players = currentRoomData.players || {};
             const me = players[playerId];
             let resultMessage = "";
+            let deferClueToNightResolve = false;
 
             if (currentStatus === "NIGHT") {
                 if (me.role === "Keymaster") {
@@ -565,12 +566,15 @@
                     resultMessage = `🧹 ผลตรวจชั้น ${targetFloor}: พบผู้เข้าพักทั้งหมด ${count} คนในชั้นนี้`;
                 }
                 else if (me.role === "Glazier" && payload.type === "COLUMN") {
-                    const targetCol = payload.target;
+                    const targetCol = String(payload.target);
+                    const maxActiveFloor = getMaxActiveFloor(Object.keys(players).length, players, currentRoomData.maxPlayers);
                     const count = Object.keys(players).filter(pid => {
                         const p = players[pid];
-                        return p.isAlive && p.currentRoom && p.currentRoom.endsWith(targetCol);
+                        if (!p.isAlive || !p.currentRoom || !p.currentRoom.endsWith(targetCol)) return false;
+                        const roomFloor = parseInt(p.currentRoom[0], 10);
+                        return roomFloor >= 1 && roomFloor <= maxActiveFloor;
                     }).length;
-                    resultMessage = `🪟 ผลสแกนคอลัมน์ ${targetCol}: พบผู้เข้าพักรวม ${count} คนในแนวตั้งนี้ทุกชั้น`;
+                    resultMessage = `🪟 ผลสแกนคอลัมน์ ${targetCol}: พบผู้เข้าพักรวม ${count} คนในแนวตั้งนี้ทุกชั้นที่เปิดใช้งาน`;
                 }
                 else if ((me.role === "Detective" || me.role === "Accomplice") && payload.type === "PLAYER") {
                     if (payload.target === playerId) {
@@ -594,57 +598,26 @@
                     }
                 }
                 else if (me.role === "Witness" && payload.type === "FLOOR") {
-                    const refFloor = parseInt(payload.target);
-                    const nightActions = currentRoomData.nightActions || {};
-                    
-                    let murdererCrimeFloor = null;
-                    let murdererHomeFloor = null;
-
-                    Object.keys(players).forEach(pid => {
-                        if (players[pid].role === "Murderer") {
-                            if (nightActions[pid]?.target) {
-                                murdererCrimeFloor = parseInt(nightActions[pid].target[0]);
-                            }
-                            if (players[pid].currentRoom) {
-                                murdererHomeFloor = parseInt(players[pid].currentRoom[0]);
-                            }
-                        }
-                    });
-
-                    if (murdererCrimeFloor !== null) {
-                        if (murdererCrimeFloor === refFloor) {
-                            let relation = "";
-                            let arrow = "";
-                            if (murdererHomeFloor > refFloor) {
-                                relation = "สูงกว่า";
-                                arrow = "⬆️";
-                            } else if (murdererHomeFloor < refFloor) {
-                                relation = "ต่ำกว่า";
-                                arrow = "⬇️";
-                            } else {
-                                relation = "ชั้นเดียวกับ";
-                                arrow = "↔️";
-                            }
-                            resultMessage = `👁️ ผลตรวจพยาน (ชั้นที่คุณเฝ้าคือ ${refFloor}): เฝ้าถูกชั้น! ฆาตกรลงมือที่ชั้นนี้ และสืบทราบว่าตัวฆาตกรพักอยู่ชั้นที่ ${relation} (${arrow}) กับชั้นที่คุณเฝ้า`;
-                        } else {
-                            resultMessage = `👁️ ผลตรวจพยาน (ชั้นที่คุณเฝ้าคือ ${refFloor}): เฝ้าผิดชั้น คืนนี้ไม่มีเหตุการณ์ในชั้นนี้`;
-                        }
-                    } else {
-                        resultMessage = `👁️ บันทึกชั้นอ้างอิง ${refFloor} เรียบร้อย (ฆาตกรยังไม่ได้ลงมือ)`;
-                    }
+                    const refFloor = parseInt(payload.target, 10);
+                    deferClueToNightResolve = true;
+                    resultMessage = `👁️ บันทึกชั้นอ้างอิงชั้นที่ ${refFloor} เรียบร้อย ระบบจะสรุปผลเปรียบเทียบชั้นที่ฆาตกรลงมือและชั้นที่ฆาตกรพักอยู่เมื่อจบคืนนี้`;
                 }
                 else {
                     resultMessage = `💤 เข้านอนเรียบร้อย`;
                 }
 
-                if (!me.clues) me.clues = [];
-                me.clues.push(`วันที่ ${dayNum}: ${resultMessage}`);
+                const updatedClues = [...(me.clues || [])];
+                if (!deferClueToNightResolve) {
+                    updatedClues.push(`วันที่ ${dayNum}: ${resultMessage}`);
+                }
 
                 try {
                     await set(ref(db, `rooms/${roomCode}/nightActions/${playerId}`), payload);
-                    await update(ref(db, `rooms/${roomCode}/players/${playerId}`), { clues: me.clues });
+                    if (!deferClueToNightResolve) {
+                        await update(ref(db, `rooms/${roomCode}/players/${playerId}`), { clues: updatedClues });
+                    }
                     
-                    openResultModal(resultMessage);
+                    await openResultModal(resultMessage);
                     await checkAndResolveNight();
                 } catch (error) {
                     console.error("Action Error:", error);
@@ -708,19 +681,41 @@
                 }
             }
 
+            const dayNum = currentRoomData.nightCount || 1;
+
             if (availableEmptyRooms.length === 0) {
-                Swal.fire({
-                    icon: 'warning',
-                    title: 'ไม่มีห้องว่างเหลืออยู่',
-                    text: 'ทุกห้องที่เปิดใช้งานมีคนพักเต็มหมดแล้ว คุณต้องนอนห้องเดิมคืนนี้',
-                    background: '#0f172a',
-                    color: '#f8fafc'
-                });
+                const fallbackRoom = me.currentRoom || "ไม่ระบุห้อง";
+                const clueText = `วันที่ ${dayNum}: 🍻 ไม่มีห้องว่างให้สุ่มย้าย นอนพักห้องเดิม (${fallbackRoom})`;
+                const updatedClues = [...(me.clues || []), clueText];
+
+                try {
+                    await set(ref(db, `rooms/${roomCode}/nightActions/${playerId}`), {
+                        type: "SLEEP",
+                        target: me.currentRoom || null,
+                        label: "ไม่มีห้องว่าง - นอนห้องเดิม"
+                    });
+                    await update(ref(db, `rooms/${roomCode}/players/${playerId}`), {
+                        clues: updatedClues
+                    });
+
+                    await Swal.fire({
+                        icon: 'info',
+                        title: 'ไม่มีห้องว่างเหลืออยู่',
+                        text: 'ทุกห้องที่เปิดใช้งานมีคนพักเต็มหรือปิดอยู่ ระบบบันทึกให้นอนห้องเดิมคืนนี้เรียบร้อยแล้ว',
+                        confirmButtonText: 'รับทราบ',
+                        confirmButtonColor: '#f59e0b',
+                        background: '#0f172a',
+                        color: '#f8fafc'
+                    });
+
+                    await checkAndResolveNight();
+                } catch (error) {
+                    console.error("Drunk No Empty Room Error:", error);
+                }
                 return;
             }
 
             const randomRoom = availableEmptyRooms[Math.floor(Math.random() * availableEmptyRooms.length)];
-            const dayNum = currentRoomData.nightCount || 1;
             const clueText = `วันที่ ${dayNum}: 🍻 เมาเดินละเมอย้ายไปนอนที่ห้อง ${randomRoom}`;
             const updatedClues = [...(me.clues || []), clueText];
 
@@ -736,10 +731,11 @@
                     label: `สุ่มย้ายไปห้อง ${randomRoom}`
                 });
 
-                Swal.fire({
+                await Swal.fire({
                     icon: 'success',
                     title: '🎲 สุ่มย้ายห้องสำเร็จ!',
                     text: `คุณเมาเดินละเมอไปนอนที่ห้อง ${randomRoom} เรียบร้อยแล้ว (ใช้สิทธิ์ครบ 1 ครั้งแล้ว)`,
+                    confirmButtonText: 'รับทราบ',
                     confirmButtonColor: '#f59e0b',
                     background: '#0f172a',
                     color: '#f8fafc'
@@ -779,12 +775,53 @@
                 const allSubmitted = activeNightRoleIds.every(id => nightActions[id] !== undefined);
                 if (!allSubmitted) return data; 
 
+                const dayNum = data.nightCount || 1;
                 let murdererTargetRoom = null;
+                let murdererCrimeFloor = null;
+                let murdererHomeFloor = null;
+
                 aliveIds.forEach(id => {
                     if (players[id].role === "Murderer") {
                         if (nightActions[id]?.target) {
                             murdererTargetRoom = nightActions[id].target;
+                            murdererCrimeFloor = parseInt(String(murdererTargetRoom)[0], 10);
                         }
+                        if (players[id].currentRoom) {
+                            murdererHomeFloor = parseInt(String(players[id].currentRoom)[0], 10);
+                        }
+                    }
+                });
+
+                aliveIds.forEach(id => {
+                    const p = players[id];
+                    const act = nightActions[id];
+                    if (p.role === "Witness" && act && act.type === "FLOOR") {
+                        const refFloor = parseInt(act.target, 10);
+                        let witnessClue = "";
+
+                        if (murdererCrimeFloor !== null && !Number.isNaN(murdererCrimeFloor)) {
+                            if (murdererCrimeFloor === refFloor) {
+                                let relation = "ชั้นเดียวกับ";
+                                let arrow = "↔️";
+                                if (!Number.isNaN(murdererHomeFloor)) {
+                                    if (murdererHomeFloor > refFloor) {
+                                        relation = "สูงกว่า";
+                                        arrow = "⬆️";
+                                    } else if (murdererHomeFloor < refFloor) {
+                                        relation = "ต่ำกว่า";
+                                        arrow = "⬇️";
+                                    }
+                                }
+                                witnessClue = `👁️ ผลตรวจพยาน (เฝ้าชั้น ${refFloor}): เฝ้าถูกชั้น! ฆาตกรลงมือที่ชั้นนี้ และตัวฆาตกรพักอยู่ชั้นที่ ${relation} (${arrow}) กับชั้นที่เฝ้า`;
+                            } else {
+                                witnessClue = `👁️ ผลตรวจพยาน (เฝ้าชั้น ${refFloor}): เฝ้าผิดชั้น ฆาตกรไม่ได้ลงมือที่ชั้นนี้`;
+                            }
+                        } else {
+                            witnessClue = `👁️ ผลตรวจพยาน (เฝ้าชั้น ${refFloor}): คืนนี้ฆาตกรไม่ได้เลือกห้องลงมือ`;
+                        }
+
+                        if (!p.clues) p.clues = [];
+                        p.clues.push(`วันที่ ${dayNum}: ${witnessClue}`);
                     }
                 });
 
