@@ -357,6 +357,7 @@
         let pendingActionPayload = null;
         let settingCrimeSceneCount = 0;
         let previousAliveState = true;
+        let lastAnnouncedEndKey = "";
 
         function getMaxActiveFloor(playerCountOrMax, playersObj = null, roomMaxPlayers = null) {
             const actualCount = playersObj ? Object.keys(playersObj).length : 0;
@@ -371,6 +372,73 @@
             const count = Object.keys(playersObj || {}).length;
             return count >= 7 ? 4 : 3;
         }
+
+        window.kickPlayer = async function(targetPid, targetName) {
+            if (!currentRoomData?.players?.[playerId]?.isHost) return;
+            if (!targetPid || targetPid === playerId) return;
+
+            const result = await Swal.fire({
+                icon: 'warning',
+                title: `เตะ "${targetName}" ออกจากห้อง?`,
+                text: 'ข้อมูลโปรไฟล์ของคนนี้จะถูกเก็บไว้เพื่อให้สามารถ Reconnect หรือให้คนใหม่เข้ามาแทนที่ได้ และระบบจะเคลียร์แอคชั่นค้างของคนนี้ทันที',
+                showCancelButton: true,
+                confirmButtonColor: '#e11d48',
+                cancelButtonColor: '#64748b',
+                confirmButtonText: 'ยืนยันเตะออก',
+                cancelButtonText: 'ยกเลิก',
+                background: '#0f172a',
+                color: '#f8fafc'
+            });
+
+            if (!result.isConfirmed) return;
+
+            try {
+                await runTransaction(roomRef, (data) => {
+                    if (!data || !data.players || !data.players[targetPid]) return;
+
+                    const targetProfile = { ...data.players[targetPid], kickedAt: Date.now() };
+                    if (!data.kickedPlayers) data.kickedPlayers = {};
+                    data.kickedPlayers[targetPid] = targetProfile;
+
+                    delete data.players[targetPid];
+
+                    if (data.nightActions && data.nightActions[targetPid] !== undefined) {
+                        delete data.nightActions[targetPid];
+                    }
+                    if (data.dayNominations && data.dayNominations[targetPid] !== undefined) {
+                        delete data.dayNominations[targetPid];
+                    }
+                    if (data.dayFinalVotes && data.dayFinalVotes[targetPid] !== undefined) {
+                        delete data.dayFinalVotes[targetPid];
+                    }
+
+                    return data;
+                });
+
+                await checkAllPlayersReady();
+                await checkAndResolveNight();
+
+                Swal.fire({
+                    icon: 'success',
+                    title: 'เตะผู้เล่นเรียบร้อยแล้ว',
+                    text: `ย้ายโปรไฟล์ของ "${targetName}" ไปรอการ Reconnect / แทนที่แล้ว`,
+                    timer: 1800,
+                    showConfirmButton: false,
+                    background: '#0f172a',
+                    color: '#f8fafc'
+                });
+            } catch (error) {
+                console.error("Kick Player Error:", error);
+                Swal.fire({
+                    icon: 'error',
+                    title: 'เกิดข้อผิดพลาด',
+                    text: 'ไม่สามารถเตะผู้เล่นได้ กรุณาลองใหม่อีกครั้ง',
+                    confirmButtonColor: '#f59e0b',
+                    background: '#0f172a',
+                    color: '#f8fafc'
+                });
+            }
+        };
 
         window.openConfirmModal = function(title, descText, icon, payload) {
             pendingActionPayload = payload;
@@ -612,14 +680,12 @@
                     const targetPlayer = players[payload.target];
                     if (targetPlayer && targetPlayer.currentRoom) {
                         const floor = targetPlayer.currentRoom[0];
-                        const roleTitle = me.role === "Detective" ? "🔍 นักสืบ" : "🤝 ผู้ช่วย";
                         resultMessage = `สืบทราบว่า: คุณ ${targetPlayer.name} พักอยู่ที่ ชั้น ${floor}`;
                     } else {
                         resultMessage = `เป้าหมายไม่ได้อยู่ในห้องพักตอนนี้`;
                     }
                 }
                 else if (me.role === "Witness" && payload.type === "FLOOR") {
-                    const refFloor = parseInt(payload.target, 10);
                     deferClueToNightResolve = true;
                     resultMessage = `👁️ ระบบจะสรุปผลชั้นที่ฆาตกรลงมือและชั้นที่ฆาตกรพักอยู่เมื่อจบคืนนี้`;
                 }
@@ -774,7 +840,7 @@
 
                 const players = data.players || {};
                 const aliveIds = Object.keys(players).filter(id => players[id].isAlive);
-                const allReady = aliveIds.every(id => players[id].isReadySetup === true && players[id].role);
+                const allReady = aliveIds.length > 0 && aliveIds.every(id => players[id].isReadySetup === true && players[id].role);
 
                 if (allReady) {
                     data.status = "WAITING_CRIME_SCENE";
@@ -1087,7 +1153,7 @@
                     openModalBtn.onclick = () => openNightActionModal();
                     customActionControls.appendChild(openModalBtn);
 
-                    const nightKey = `${data.nightCount || 1}_${me.role}`;
+                    const nightKey = `${roomCode}_${playerId}_${data.nightCount || 1}_${me.role}`;
                     if (lastOpenedNightKey !== nightKey) {
                         lastOpenedNightKey = nightKey;
                         openNightActionModal();
@@ -1126,7 +1192,7 @@
                     } else if (myFinalVote) {
                         actionDesc.innerHTML = `<span class="text-rose-400 font-bold">🗳️ คุณได้ลงคะแนนโหวตห้อง ${myFinalVote.target} เรียบร้อยแล้ว (เลือกได้ครั้งเดียว)</span>`;
                     } else {
-                        actionDesc.innerHTML = `ห้องที่ถูกเสนอชื่อ: <b class="text-amber-400">${nomList.join(", ")}</b> — กรุณากดจิ้มเลือกโหวต <b class="text-white">1 ห้อง</b> จากปุ่มที่ไฮไลต์บนแผนผังด้านล่าง!`;
+                        actionDesc.textContent = `ห้องที่ถูกเสนอชื่อ: ${nomList.join(", ")} — กรุณากดจิ้มเลือกโหวต 1 ห้อง จากปุ่มที่ไฮไลต์บนแผนผังด้านล่าง!`;
                     }
                 }
                 else if (dayPhase === "RESOLVED") {
@@ -1352,39 +1418,53 @@
                 : `วันที่ ${currentDayNum}/${maxTurns}`;
 
             if (currentStatus === "ENDED") {
+                lastOpenedNightKey = "";
                 gameStatus.textContent = "🏁 จบเกมแล้ว";
                 gameStatus.className = "font-bold text-rose-500 bg-rose-500/10 px-3 py-1 rounded-full border border-rose-500/20";
-                Swal.fire({
-                    icon: 'success',
-                    title: 'ประกาศผลแพ้ชนะ',
-                    html: `<b class="text-amber-400 text-lg">${data.endMessage}</b>`,
-                    confirmButtonText: 'รับทราบ',
-                    background: '#0f172a',
-                    color: '#f8fafc'
-                });
-            } else if (currentStatus === "WAITING") {
-                gameStatus.textContent = "กำลังรอผู้เล่น...";
-                gameStatus.className = "font-bold text-amber-500 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20";
-            } else if (currentStatus === "SETUP") {
-                gameStatus.textContent = "⚙️ กำลังเลือกห้องพัก (Setup)";
-                gameStatus.className = "font-bold text-sky-400 bg-sky-500/10 px-3 py-1 rounded-full border border-sky-500/20";
-                
-                if (!me.role) {
-                    setupRoleModal.classList.remove("hidden");
-                    setupRoleModal.classList.add("flex");
+
+                const endKey = `${currentDayNum}_${data.winner || ""}_${data.endMessage || ""}`;
+                if (lastAnnouncedEndKey !== endKey) {
+                    lastAnnouncedEndKey = endKey;
+                    const voteSummaryPart = data.morningNews ? `<div class="text-left text-xs bg-slate-950/70 p-3 rounded-xl border border-slate-800 mb-3 leading-relaxed">${data.morningNews}</div>` : "";
+                    Swal.fire({
+                        icon: 'success',
+                        title: 'ประกาศผลโหวต & ผลแพ้ชนะ',
+                        html: `${voteSummaryPart}<b class="text-amber-400 text-base">${data.endMessage || "จบเกมแล้ว"}</b>`,
+                        confirmButtonText: 'รับทราบ',
+                        confirmButtonColor: '#f59e0b',
+                        background: '#0f172a',
+                        color: '#f8fafc'
+                    });
                 }
-            } else if (currentStatus === "WAITING_CRIME_SCENE" || currentStatus === "SETUP_CRIME_SCENE") {
-                gameStatus.textContent = "📍 กำหนดห้องพบศพ (Crime Scene)";
-                gameStatus.className = "font-bold text-rose-400 bg-rose-500/10 px-3 py-1 rounded-full border border-rose-500/20";
-            } else if (currentStatus === "NIGHT") {
-                gameStatus.textContent = `🌙 กลางคืน (วันที่ ${currentDayNum})`;
-                gameStatus.className = "font-bold text-indigo-400 bg-indigo-500/10 px-3 py-1 rounded-full border border-indigo-500/20";
-            } else if (currentStatus === "DAY") {
-                gameStatus.textContent = dayPhase === "NOMINATE" ? `☀️ วันที่ ${currentDayNum} (เสนอห้อง)` : (dayPhase === "FINAL_VOTE" ? `⚖️ วันที่ ${currentDayNum} (โหวตตัดสิน)` : `📋 วันที่ ${currentDayNum} (สรุปผล)`);
-                gameStatus.className = "font-bold text-amber-500 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20";
+            } else {
+                lastAnnouncedEndKey = "";
+                if (currentStatus === "WAITING") {
+                    gameStatus.textContent = "กำลังรอผู้เล่น...";
+                    gameStatus.className = "font-bold text-amber-500 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20";
+                } else if (currentStatus === "SETUP") {
+                    gameStatus.textContent = "⚙️ กำลังเลือกห้องพัก (Setup)";
+                    gameStatus.className = "font-bold text-sky-400 bg-sky-500/10 px-3 py-1 rounded-full border border-sky-500/20";
+                    
+                    if (!me.role) {
+                        setupRoleModal.classList.remove("hidden");
+                        setupRoleModal.classList.add("flex");
+                    } else {
+                        setupRoleModal.classList.remove("flex");
+                        setupRoleModal.classList.add("hidden");
+                    }
+                } else if (currentStatus === "WAITING_CRIME_SCENE" || currentStatus === "SETUP_CRIME_SCENE") {
+                    gameStatus.textContent = "📍 กำหนดห้องพบศพ (Crime Scene)";
+                    gameStatus.className = "font-bold text-rose-400 bg-rose-500/10 px-3 py-1 rounded-full border border-rose-500/20";
+                } else if (currentStatus === "NIGHT") {
+                    gameStatus.textContent = `🌙 กลางคืน (วันที่ ${currentDayNum})`;
+                    gameStatus.className = "font-bold text-indigo-400 bg-indigo-500/10 px-3 py-1 rounded-full border border-indigo-500/20";
+                } else if (currentStatus === "DAY") {
+                    gameStatus.textContent = dayPhase === "NOMINATE" ? `☀️ วันที่ ${currentDayNum} (เสนอห้อง)` : (dayPhase === "FINAL_VOTE" ? `⚖️ วันที่ ${currentDayNum} (โหวตตัดสิน)` : `📋 วันที่ ${currentDayNum} (สรุปผล)`);
+                    gameStatus.className = "font-bold text-amber-500 bg-amber-500/10 px-3 py-1 rounded-full border border-amber-500/20";
+                }
             }
 
-            if (currentStatus === "DAY") {
+            if (currentStatus === "DAY" || (currentStatus === "ENDED" && data.morningNews)) {
                 morningNewsBox.classList.remove("hidden");
                 morningNewsText.innerHTML = data.morningNews || `☀️ เข้าสู่ช่วงกลางวัน วันที่ ${currentDayNum} - พูดคุยแลกเปลี่ยนเบาะแสและเตรียมโหวตห้องต้องสงสัย`;
             } else {
@@ -1481,6 +1561,15 @@
                 const status = document.createElement("span");
                 status.textContent = player.isAlive ? "🟢" : "🔴";
                 rightBox.appendChild(status);
+
+                if (me.isHost && id !== playerId) {
+                    const kickBtn = document.createElement("button");
+                    kickBtn.type = "button";
+                    kickBtn.className = "text-[10px] bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/30 px-2 py-0.5 rounded transition font-semibold";
+                    kickBtn.textContent = "เตะ";
+                    kickBtn.onclick = () => kickPlayer(id, player.name);
+                    rightBox.appendChild(kickBtn);
+                }
 
                 item.appendChild(playerInfo);
                 item.appendChild(rightBox);
@@ -1778,6 +1867,7 @@
                             data.dayFinalVotes = null;
                             data.nominatedRooms = null;
                             data.nightActions = null;
+                            data.kickedPlayers = null;
                             data.winner = null;
                             data.endMessage = null;
                             data.lastLockedRoom = null;
@@ -1796,6 +1886,8 @@
                             return data;
                         });
                         previousAliveState = true;
+                        lastOpenedNightKey = "";
+                        lastAnnouncedEndKey = "";
                     } catch (error) {
                         console.error(error);
                     }
