@@ -101,20 +101,11 @@
             window.location.href = `room.html?${params.toString()}`;
         }
 
-        function normalizeName(name) {
-            return String(name || "").trim().toLowerCase();
-        }
-
-        function findExistingPlayerByName(players, targetName) {
-            const normalizedTarget = normalizeName(targetName);
-            if (!normalizedTarget || !players) return null;
-
-            for (const [pid, pData] of Object.entries(players)) {
-                if (pData && normalizeName(pData.name) === normalizedTarget) {
-                    return { pid, player: pData };
-                }
-            }
-            return null;
+        function formatKickedLabel(pData) {
+            const name = pData?.name || "ไม่ทราบชื่อ";
+            const roomText = pData?.currentRoom ? `ห้อง ${pData.currentRoom}` : "ยังไม่เลือกห้อง";
+            const statusText = pData?.isAlive === false ? "เสียชีวิต" : "มีชีวิต";
+            return `${name} (${roomText} • ${statusText})`;
         }
 
         // เช็กเฉพาะ sessionStorage ของแท็บปัจจุบัน (หากมีรหัสห้องค้างในแท็บนี้ให้เติมช่วย)
@@ -181,7 +172,7 @@
             }
         };
 
-        // ฟังก์ชันเข้าร่วมห้อง / กลับเข้าคุมตัวละครเดิมด้วยชื่อเดิม
+        // ฟังก์ชันเข้าร่วมห้อง (รองรับเลือกแทนที่ข้อมูลจาก kickedPlayers หลายคน)
         window.joinRoom = async function() {
             const playerName = document.getElementById("playerNameInput").value.trim();
             const roomCode = document.getElementById("roomCodeInput").value.trim().toUpperCase();
@@ -201,52 +192,95 @@
 
             const roomData = snapshot.val();
             const players = roomData.players || {};
-            const matchedExisting = findExistingPlayerByName(players, playerName);
+            const kickedPlayers = roomData.kickedPlayers || {};
 
-            // กรณีพบชื่อผู้เล่นนี้อยู่ในห้องแล้ว -> เปิดทางให้กลับเข้าคุมตัวละครเดิมได้แม้เกมเริ่มไปแล้ว
-            if (matchedExisting) {
-                const { pid: existingPid, player: existingPlayer } = matchedExisting;
-                const confirmReconnect = await Swal.fire({
+            // เรียงลำดับคนที่ถูกเตะล่าสุดขึ้นก่อน
+            const kickedEntries = Object.entries(kickedPlayers)
+                .filter(([pid, pData]) => pid && pData)
+                .sort((a, b) => (b[1].kickedAt || 0) - (a[1].kickedAt || 0));
+
+            let selectedKickedPid = null;
+
+            if (kickedEntries.length === 1) {
+                const [kPid, kData] = kickedEntries[0];
+                const result = await Swal.fire({
                     icon: 'question',
-                    title: 'พบผู้เล่นชื่อนี้ในห้อง',
-                    text: `พบ "${existingPlayer.name}" อยู่ในห้อง ${roomCode} แล้ว ต้องการกลับเข้าควบคุมตัวละครเดิมต่อใช่หรือไม่?`,
+                    title: 'พบข้อมูลผู้เล่นที่ถูกเตะ',
+                    text: `ต้องการแทนที่ด้วยข้อมูลของ "${formatKickedLabel(kData)}" หรือไม่?`,
                     showCancelButton: true,
-                    confirmButtonText: 'กลับเข้าเล่นต่อ',
+                    confirmButtonText: 'แทนที่ข้อมูลคนนี้',
+                    cancelButtonText: 'เข้าเป็นผู้เล่นใหม่',
+                    cancelButtonColor: '#64748b',
+                    ...swalTheme
+                });
+
+                if (result.isConfirmed) {
+                    selectedKickedPid = kPid;
+                } else if (result.dismiss !== Swal.DismissReason.cancel) {
+                    return;
+                }
+            } else if (kickedEntries.length > 1) {
+                const options = {};
+                kickedEntries.forEach(([kPid, kData]) => {
+                    options[kPid] = formatKickedLabel(kData);
+                });
+                options["__NEW__"] = "เข้าเป็นผู้เล่นใหม่ (ไม่แทนที่ใคร)";
+
+                const { value: choice, isConfirmed } = await Swal.fire({
+                    icon: 'question',
+                    title: 'เลือกโปรไฟล์ที่ต้องการแทนที่',
+                    text: 'พบข้อมูลผู้เล่นที่ถูกเตะมากกว่า 1 คน เลือกว่าจะรับช่วงต่อของใคร:',
+                    input: 'select',
+                    inputOptions: options,
+                    inputValue: kickedEntries[0][0],
+                    showCancelButton: true,
+                    confirmButtonText: 'ยืนยัน',
                     cancelButtonText: 'ยกเลิก',
                     cancelButtonColor: '#64748b',
                     ...swalTheme
                 });
 
-                if (!confirmReconnect.isConfirmed) return;
+                if (!isConfirmed) return;
+                if (choice && choice !== "__NEW__") {
+                    selectedKickedPid = choice;
+                }
+            }
+
+            // กรณีเลือกแทนที่ข้อมูลผู้เล่นที่ถูกเตะ
+            if (selectedKickedPid) {
+                const targetData = { ...kickedPlayers[selectedKickedPid] };
+                delete targetData.kickedAt;
+                targetData.name = playerName;
 
                 try {
-                    await update(ref(db, `rooms/${roomCode}/players/${existingPid}`), {
-                        name: playerName
-                    });
+                    const updates = {};
+                    updates[`players/${selectedKickedPid}`] = targetData;
+                    updates[`kickedPlayers/${selectedKickedPid}`] = null;
+
+                    await update(roomRef, updates);
 
                     saveTabSession({
                         roomCode,
-                        playerId: existingPid,
+                        playerId: selectedKickedPid,
                         playerName,
-                        isHost: Boolean(existingPlayer.isHost)
+                        isHost: Boolean(targetData.isHost)
                     });
 
-                    goToRoomPage(roomCode, existingPid);
+                    goToRoomPage(roomCode, selectedKickedPid);
                 } catch (error) {
-                    console.error("Error reconnecting to room: ", error);
-                    Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถกลับเข้าห้องได้ กรุณาลองใหม่อีกครั้ง', ...swalTheme });
+                    console.error("Error replacing kicked player: ", error);
+                    Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถแทนที่ข้อมูลผู้เล่นได้ กรุณาลองใหม่อีกครั้ง', ...swalTheme });
                 }
                 return;
             }
 
-            // กรณีเป็นผู้เล่นใหม่ (ไม่พบชื่อเดิมในห้อง)
+            // กรณีเข้าเป็นผู้เล่นใหม่
             if (roomData.status !== "WAITING") {
-                Swal.fire({ icon: 'warning', title: 'ไม่สามารถเข้าร่วมได้', text: 'ห้องนี้ได้เริ่มเกมไปแล้ว หากเคยเล่นอยู่กรุณากรอกชื่อเดิมให้ตรงกัน', ...swalTheme });
+                Swal.fire({ icon: 'warning', title: 'ไม่สามารถเข้าร่วมได้', text: 'ห้องนี้ได้เริ่มเกมไปแล้ว!', ...swalTheme });
                 return;
             }
 
             const playerCount = Object.keys(players).length;
-
             if (playerCount >= roomData.maxPlayers) {
                 Swal.fire({ icon: 'warning', title: 'ห้องเต็มแล้ว', text: 'จำนวนผู้เล่นในห้องนี้ครบตามกำหนดแล้ว', ...swalTheme });
                 return;
