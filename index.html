@@ -101,6 +101,22 @@
             window.location.href = `room.html?${params.toString()}`;
         }
 
+        function normalizeName(name) {
+            return String(name || "").trim().toLowerCase();
+        }
+
+        function findExistingPlayerByName(players, targetName) {
+            const normalizedTarget = normalizeName(targetName);
+            if (!normalizedTarget || !players) return null;
+
+            for (const [pid, pData] of Object.entries(players)) {
+                if (pData && normalizeName(pData.name) === normalizedTarget) {
+                    return { pid, player: pData };
+                }
+            }
+            return null;
+        }
+
         // เช็กเฉพาะ sessionStorage ของแท็บปัจจุบัน (หากมีรหัสห้องค้างในแท็บนี้ให้เติมช่วย)
         window.addEventListener('DOMContentLoaded', () => {
             const activePid = sessionStorage.getItem("hotel_murder_active_pid");
@@ -165,7 +181,7 @@
             }
         };
 
-        // ฟังก์ชันเข้าร่วมห้อง
+        // ฟังก์ชันเข้าร่วมห้อง / กลับเข้าคุมตัวละครเดิมด้วยชื่อเดิม
         window.joinRoom = async function() {
             const playerName = document.getElementById("playerNameInput").value.trim();
             const roomCode = document.getElementById("roomCodeInput").value.trim().toUpperCase();
@@ -184,13 +200,51 @@
             }
 
             const roomData = snapshot.val();
+            const players = roomData.players || {};
+            const matchedExisting = findExistingPlayerByName(players, playerName);
 
-            if (roomData.status !== "WAITING") {
-                Swal.fire({ icon: 'warning', title: 'ไม่สามารถเข้าร่วมได้', text: 'ห้องนี้ได้เริ่มเกมไปแล้ว!', ...swalTheme });
+            // กรณีพบชื่อผู้เล่นนี้อยู่ในห้องแล้ว -> เปิดทางให้กลับเข้าคุมตัวละครเดิมได้แม้เกมเริ่มไปแล้ว
+            if (matchedExisting) {
+                const { pid: existingPid, player: existingPlayer } = matchedExisting;
+                const confirmReconnect = await Swal.fire({
+                    icon: 'question',
+                    title: 'พบผู้เล่นชื่อนี้ในห้อง',
+                    text: `พบ "${existingPlayer.name}" อยู่ในห้อง ${roomCode} แล้ว ต้องการกลับเข้าควบคุมตัวละครเดิมต่อใช่หรือไม่?`,
+                    showCancelButton: true,
+                    confirmButtonText: 'กลับเข้าเล่นต่อ',
+                    cancelButtonText: 'ยกเลิก',
+                    cancelButtonColor: '#64748b',
+                    ...swalTheme
+                });
+
+                if (!confirmReconnect.isConfirmed) return;
+
+                try {
+                    await update(ref(db, `rooms/${roomCode}/players/${existingPid}`), {
+                        name: playerName
+                    });
+
+                    saveTabSession({
+                        roomCode,
+                        playerId: existingPid,
+                        playerName,
+                        isHost: Boolean(existingPlayer.isHost)
+                    });
+
+                    goToRoomPage(roomCode, existingPid);
+                } catch (error) {
+                    console.error("Error reconnecting to room: ", error);
+                    Swal.fire({ icon: 'error', title: 'เกิดข้อผิดพลาด', text: 'ไม่สามารถกลับเข้าห้องได้ กรุณาลองใหม่อีกครั้ง', ...swalTheme });
+                }
                 return;
             }
 
-            const players = roomData.players || {};
+            // กรณีเป็นผู้เล่นใหม่ (ไม่พบชื่อเดิมในห้อง)
+            if (roomData.status !== "WAITING") {
+                Swal.fire({ icon: 'warning', title: 'ไม่สามารถเข้าร่วมได้', text: 'ห้องนี้ได้เริ่มเกมไปแล้ว หากเคยเล่นอยู่กรุณากรอกชื่อเดิมให้ตรงกัน', ...swalTheme });
+                return;
+            }
+
             const playerCount = Object.keys(players).length;
 
             if (playerCount >= roomData.maxPlayers) {
